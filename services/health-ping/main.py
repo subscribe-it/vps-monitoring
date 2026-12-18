@@ -32,7 +32,7 @@ DEFAULT_DOCKER_SOCKET = "/var/run/docker.sock"
 DEFAULT_DISCOVERY_URL = "http://discovery:8080"
 DEFAULT_ALERTMANAGER_URL = "http://alertmanager:9093"
 DEFAULT_PROMETHEUS_URL = "http://prometheus:9090"
-DEFAULT_BACKUP_SERVICE = "ventiplan-prod_db-backup"
+DEFAULT_BACKUP_SERVICE = "ventiplan-api_db-backup"
 DEFAULT_RESTORE_TEST_FILE = "/data/restore-test.json"
 
 READ_CHUNK = 65536
@@ -417,7 +417,8 @@ class DockerClient:
 
     def container_logs(self, container_id, tail=2000):
         return self.get_bytes(
-            "/containers/%s/logs?stdout=1&stderr=1&tail=%d" % (container_id, int(tail))
+            "/containers/%s/logs?stdout=1&stderr=1&timestamps=1&tail=%d"
+            % (container_id, int(tail))
         )
 
 
@@ -458,6 +459,13 @@ _TS_RE = re.compile(
     r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|z|[+-]\d{2}:?\d{2})?"
 )
 
+# Docker z `timestamps=1` dokleja do każdej linii prefiks RFC3339Nano:
+# `2026-12-18T03:16:12.123456789Z treść`. Regex logów backupu (np.
+# `zakończono pomyślnie`) ma widzieć samą treść, a czas pochodzić z prefiksu.
+_DOCKER_TS_PREFIX_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|z|[+-]\d{2}:?\d{2})) (.*)$"
+)
+
 # Domyślne znaczniki sukcesu (polskie i angielskie). Przy realnych logach
 # najlepiej ustawić BACKUP_SUCCESS_REGEX — patrz README.
 STRONG_SUCCESS_PATTERNS = (
@@ -492,9 +500,20 @@ _SIZE_UNITS = {
 }
 
 
+def split_docker_timestamp_prefix(line):
+    """(treść bez prefiksu Dockera, znacznik z prefiksu albo None)."""
+    raw = line or ""
+    match = _DOCKER_TS_PREFIX_RE.match(raw)
+    if not match:
+        return raw, None
+    return match.group(2), extract_timestamp(match.group(1))
+
+
 def extract_timestamp(line):
     """Znacznik czasu z linii logu (ISO8601 / 'YYYY-MM-DD HH:MM:SS'), domyślnie UTC."""
-    match = _TS_RE.search(line or "")
+    raw = line or ""
+    prefix = _DOCKER_TS_PREFIX_RE.match(raw)
+    match = _TS_RE.search(prefix.group(1) if prefix else raw)
     if not match:
         return None
     date_part, time_part, fraction, tz = match.group(1), match.group(2), match.group(3), match.group(4)
@@ -541,11 +560,14 @@ def extract_backup_info(text, success_regex=None):
     gdziekolwiek w logu -> brak (wtedy wynik jest bezużyteczny i check gaśnie).
     """
     lines = [line for line in (text or "").splitlines() if line.strip()]
+    parsed = []
     newest_log_ts = None
     for line in lines:
-        timestamp = extract_timestamp(line)
+        content, prefix_ts = split_docker_timestamp_prefix(line)
+        timestamp = prefix_ts or extract_timestamp(content)
         if timestamp is not None and (newest_log_ts is None or timestamp > newest_log_ts):
             newest_log_ts = timestamp
+        parsed.append((content, timestamp))
 
     candidates = []
     if success_regex:
@@ -553,28 +575,29 @@ def extract_backup_info(text, success_regex=None):
             matcher = re.compile(success_regex, re.IGNORECASE)
         except re.error as exc:
             raise ValueError("BACKUP_SUCCESS_REGEX jest nieprawidłowy: %s" % exc) from exc
-        candidates = [line for line in lines if matcher.search(line)]
+        candidates = [item for item in parsed if matcher.search(item[0])]
     else:
-        for line in lines:
-            if any(re.search(pattern, line, re.IGNORECASE) for pattern in STRONG_SUCCESS_PATTERNS):
-                candidates.append(line)
+        for item in parsed:
+            if any(re.search(pattern, item[0], re.IGNORECASE) for pattern in STRONG_SUCCESS_PATTERNS):
+                candidates.append(item)
     weak = False
     if not candidates and not success_regex:
-        matches = [line for line in lines if WEAK_FILE_PATTERN.search(line)]
+        matches = [item for item in parsed if WEAK_FILE_PATTERN.search(item[0])]
         if matches:
             candidates = matches
             weak = True
     if not candidates:
         return BackupInfo()
 
-    matched_line = candidates[-1]
-    timestamp = extract_timestamp(matched_line)
+    matched_content, matched_timestamp = candidates[-1]
+    matched_line = matched_content.strip()
+    timestamp = matched_timestamp
     source = "line"
     if timestamp is None:
         timestamp = newest_log_ts
         source = "log" if timestamp is not None else "none"
-    size = extract_size_bytes(matched_line)
-    return BackupInfo(timestamp, size, matched_line.strip()[:400], source, weak)
+    size = extract_size_bytes(matched_content)
+    return BackupInfo(timestamp, size, matched_line[:400], source, weak)
 
 
 # --------------------------------------------------------------------------

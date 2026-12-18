@@ -53,6 +53,11 @@ secrets:
   monitoring_r2_secret:
     external: true
     name: ${MONITORING_R2_SECRET_SECRET_NAME:-monitoring-r2-secret-v1}
+  # Token do endpointu metryk API VentiPlan (/api/operations/metrics).
+  # Współdzielony zewnętrzny sekret Swarma, utworzony poza repozytorium.
+  ventiplan_metrics_token:
+    external: true
+    name: ventiplan_metrics_token
 
 x-common: &common
   networks:
@@ -266,6 +271,9 @@ services:
       - '--web.enable-lifecycle'
       - '--query.max-concurrency=4'
     <<: *common
+    secrets:
+      - source: ventiplan_metrics_token
+        target: ventiplan_metrics_token
     deploy:
       replicas: 1
       placement:
@@ -415,11 +423,9 @@ services:
       - REFRESH_SECONDS=${DISCOVERY_REFRESH_SECONDS:-120}
       - SKIP_STACKS=${DISCOVERY_SKIP_STACKS:-monitoring,traefik,traefik_stack}
       - SKIP_SERVICES=${DISCOVERY_SKIP_SERVICES:-}
-      - CRITICAL_STACKS=${CRITICAL_STACKS:-ventiplan-prod,jpolski_na6_pl_prod,star-sign,bugsink,portainer-edge-gateway}
+      - CRITICAL_STACKS=${CRITICAL_STACKS:-ventiplan-web,ventiplan-api,ventiplan-parser,jpolski_na6_pl_prod,star-sign,bugsink,portainer-edge-gateway}
       - WARN_STACKS=${WARN_STACKS:-kosmetix-staging,staging_mdi-studio}
       - DEFAULT_PROBE_PATH=${DEFAULT_PROBE_PATH:-/}
-      - BACKUP_SERVICE=${BACKUP_SERVICE:-ventiplan-prod_db-backup}
-      - BACKUP_SUCCESS_REGEX=${BACKUP_SUCCESS_REGEX:-}
       - BLACKBOX_MODULE=${BLACKBOX_MODULE:-http_2xx}
       - PROBE_TIMEOUT_SECONDS=${PROBE_TIMEOUT_SECONDS:-5}
       - MONITORING_DOMAIN=${MONITORING_DOMAIN:-monitoring.subscribeit.pl}
@@ -487,6 +493,8 @@ services:
       - INTERVAL_SECONDS=${HEALTH_PING_INTERVAL_SECONDS:-120}
       - PROMETHEUS_URL=http://prometheus:9090
       - DISCOVERY_URL=http://discovery:8080
+      - BACKUP_SERVICE=${BACKUP_SERVICE:-ventiplan-api_db-backup}
+      - BACKUP_SUCCESS_REGEX=${BACKUP_SUCCESS_REGEX:-zakończono pomyślnie}
       - BACKUP_MAX_AGE_HOURS=${BACKUP_MAX_AGE_HOURS:-26}
       - BACKUP_MIN_SIZE_MB=${BACKUP_MIN_SIZE_MB:-1}
       - R2_ENDPOINT=${R2_ENDPOINT:-}

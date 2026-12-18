@@ -76,7 +76,7 @@ class FakeDocker:
 
 def make_config(**env):
     base = {
-        "CRITICAL_STACKS": "ventiplan-prod",
+        "CRITICAL_STACKS": "ventiplan-web,ventiplan-api,ventiplan-parser",
         "WARN_STACKS": "monitoring",
         "REFRESH_SECONDS": "30",
         "MONITORING_DOMAIN": "monitoring.subscribeit.pl",
@@ -209,6 +209,24 @@ class ClassificationTests(unittest.TestCase):
     def test_critical_stack(self):
         self.assertEqual(discovery.classify_severity("ventiplan-prod", {}, {"ventiplan-prod"}, set()), "critical")
 
+    def test_default_critical_stacks_cover_ventiplan_split_stacks(self):
+        compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            "CRITICAL_STACKS=${CRITICAL_STACKS:-ventiplan-web,ventiplan-api,ventiplan-parser,"
+            "jpolski_na6_pl_prod,star-sign,bugsink,portainer-edge-gateway}",
+            compose,
+        )
+        config = make_config()
+        for stack in ("ventiplan-web", "ventiplan-api", "ventiplan-parser"):
+            self.assertEqual(
+                discovery.classify_severity(stack, {}, config.critical_stacks, config.warn_stacks),
+                "critical",
+            )
+        self.assertEqual(
+            discovery.classify_severity("ventiplan-prod", {}, config.critical_stacks, config.warn_stacks),
+            "warning",
+        )
+
     def test_warn_stack(self):
         self.assertEqual(discovery.classify_severity("monitoring", {}, set(), {"monitoring"}), "warning")
 
@@ -238,7 +256,7 @@ class HttpSdTests(unittest.TestCase):
     def test_labels_contain_module_and_param_module(self):
         config = make_config()
         service = build_service(FakeDocker(services=[
-            make_service("ventiplan-prod_api", {
+            make_service("ventiplan-api_api", {
                 "traefik.enable": "true",
                 "traefik.http.routers.api.rule": "Host(`app.ventiplan.pl`) && PathPrefix(`/health`)",
                 "monitoring.io/health-path": "/health",
@@ -249,7 +267,7 @@ class HttpSdTests(unittest.TestCase):
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0]["targets"], ["https://app.ventiplan.pl/health"])
         labels = entries[0]["labels"]
-        self.assertEqual(labels["stack"], "ventiplan-prod")
+        self.assertEqual(labels["stack"], "ventiplan-api")
         self.assertEqual(labels["service"], "api")
         self.assertEqual(labels["module"], "http_2xx")
         self.assertIn("__param_module", labels)
@@ -491,8 +509,8 @@ class RefreshAndHealthTests(unittest.TestCase):
 
     def test_container_metrics(self):
         docker = FakeDocker(
-            services=[make_service("ventiplan-prod_api", {"traefik.http.routers.a.rule": "Host(`a.pl`)"})],
-            containers=[make_container("cid1", "ventiplan-prod_api")],
+            services=[make_service("ventiplan-api_api", {"traefik.http.routers.a.rule": "Host(`a.pl`)"})],
+            containers=[make_container("cid1", "ventiplan-api_api", stack="ventiplan-api")],
             inspect={"cid1": {"State": {"Health": {"Status": "healthy"}, "RestartCount": 0}}},
             stats={"cid1": {
                 "cpu_stats": {"cpu_usage": {"total_usage": 200}, "system_cpu_usage": 2000, "online_cpus": 2},
@@ -511,9 +529,9 @@ class RefreshAndHealthTests(unittest.TestCase):
         service = build_service(docker)
         service.refresh()
         metrics = service.metrics()
-        self.assertIn('swarm_container_cpu_percent{container="ventiplan-prod_api.1.abc",service="api",severity="critical",stack="ventiplan-prod"} 20', metrics)
-        self.assertIn('swarm_container_memory_bytes{container="ventiplan-prod_api.1.abc",service="api",severity="critical",stack="ventiplan-prod"} 1048576', metrics)
-        self.assertIn('swarm_container_health{container="ventiplan-prod_api.1.abc",health="healthy",service="api",severity="critical",stack="ventiplan-prod"} 1', metrics)
+        self.assertIn('swarm_container_cpu_percent{container="ventiplan-api_api.1.abc",service="api",severity="critical",stack="ventiplan-api"} 20', metrics)
+        self.assertIn('swarm_container_memory_bytes{container="ventiplan-api_api.1.abc",service="api",severity="critical",stack="ventiplan-api"} 1048576', metrics)
+        self.assertIn('swarm_container_health{container="ventiplan-api_api.1.abc",health="healthy",service="api",severity="critical",stack="ventiplan-api"} 1', metrics)
         self.assertIn("docker_images_reclaimable_bytes 100", metrics)
         self.assertIn("docker_volumes_reclaimable_bytes 1024", metrics)
         self.assertIn("docker_containers 1", metrics)

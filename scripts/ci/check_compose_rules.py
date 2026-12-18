@@ -16,6 +16,19 @@ def etykiety(blok):
     return [str(x) for x in (blok or [])]
 
 
+def srodowisko(blok):
+    """Environment w obu kształtach: lista "KLUCZ=wartość" albo mapa."""
+    if isinstance(blok, dict):
+        return {str(k): "" if v is None else str(v) for k, v in blok.items()}
+    wynik = {}
+    for el in blok or []:
+        tekst = str(el)
+        klucz, sep, wartosc = tekst.partition("=")
+        if sep:
+            wynik[klucz] = wartosc
+    return wynik
+
+
 def main() -> int:
     uslugi = yaml.safe_load(open("/tmp/rendered.yml", encoding="utf-8"))
     comp = uslugi["services"]
@@ -27,6 +40,21 @@ def main() -> int:
 
     if uslugi.get("configs"):
         bledy.append("użyto Docker Swarm configs (mają być w obrazach)")
+
+    # Backup VentiPlan konfiguruje health-ping (konsument BACKUP_SERVICE/
+    # BACKUP_SUCCESS_REGEX); discovery ich nie używa i nie może ich przechwytywać.
+    health_env = srodowisko((comp.get("health-ping") or {}).get("environment"))
+    discovery_env = srodowisko((comp.get("discovery") or {}).get("environment"))
+    for klucz, oczekiwane in (
+        ("BACKUP_SERVICE", "ventiplan-api_db-backup"),
+        ("BACKUP_SUCCESS_REGEX", "zakończono pomyślnie"),
+    ):
+        if health_env.get(klucz) != oczekiwane:
+            bledy.append(
+                f"health-ping: {klucz}={health_env.get(klucz)!r}, oczekiwano {oczekiwane!r}"
+            )
+        if klucz in discovery_env:
+            bledy.append(f"discovery: nie powinno mieć {klucz} (należy do health-ping)")
 
     for nazwa, s in comp.items():
         for wol in s.get("volumes") or []:

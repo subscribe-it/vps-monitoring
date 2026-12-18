@@ -50,6 +50,37 @@ gotowy blok do wklejenia w Portainera. Poniżej to samo ręcznie.
 | `HC_PING_ALL_OK`, `HC_PING_MONITORING`, `HC_PING_BACKUP` | healthchecks.io → trzy checki typu **Simple**: `vps-all-ok` (5 min/5 min), `monitoring-alive` (5 min/5 min), `backup-ventiplan` (1 dzień/2 h) → skopiuj ping URL-e |
 | `NOTIFIER_TOKEN` | dowolny długi losowy ciąg |
 
+### 4a. Sekret metryk API VentiPlan (`ventiplan_metrics_token`)
+
+Token chroni endpoint `GET /api/operations/metrics` w API VentiPlan. To
+zewnętrzny sekret Swarma współdzielony przez stack `monitoring` (149) i stack
+`ventiplan-api` (133) — nie wpisuj jego wartości do repo ani do env stacka.
+Token musi mieć 32–256 znaków z klasy `[A-Za-z0-9_-]` (base64url), bez znaku
+nowej linii na końcu. Przykład utworzenia (wartość zostaje tylko na hoście):
+
+```bash
+openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n' > ./ventiplan-metrics-token
+docker secret create ventiplan_metrics_token ./ventiplan-metrics-token
+rm -f ./ventiplan-metrics-token
+```
+
+Potem:
+
+1. W stacku `ventiplan-api` (133) dodaj zewnętrzny sekret `ventiplan_metrics_token`
+   (montowany jako `/run/secrets/ventiplan_metrics_token`) i zmienną
+   `VENTIPLAN_METRICS_TOKEN_FILE=/run/secrets/ventiplan_metrics_token`.
+2. W stacku `monitoring` (149) Prometheus montuje ten sam sekret pod
+   `/run/secrets/ventiplan_metrics_token`; job `ventiplan-api` scrapuje
+   `tasks.ventiplan-api_ventiplan-api:3100/api/operations/metrics` w sieci
+   `traefik-public`.
+3. Po redeployu obu stacków sprawdź `up{job="ventiplan-api"} == 1` i np.
+   `ventiplan_worker_ready{worker="documents"} == 1` w Prometheusie.
+
+Sekret `ventiplan_metrics_token` musi istnieć w Swarmie przed redeployem stacka
+149 — zewnętrzny sekret wymusza to już przy `docker stack deploy` (sam Prometheus
+wystartuje z brakującym plikiem, ale scrape metryk i `promtool check config`
+wymagają `/run/secrets/ventiplan_metrics_token`).
+
 ## 5. Sterowanie stackiem z Akcji (zalecane)
 
 Publiczny webhook stacka da się utworzyć **tylko w UI** Portainera (API 2.33 nie ma
@@ -98,7 +129,19 @@ powinien pokazać zielone kafelki.
    `health-ping` (`docker service scale monitoring_health-ping=0` — **własny stack**,
    nic innego to nie dotyka). Po teście wróć do `1`.
 2. Wyślij testowy alert na telefon (Alertmanager API) — procedura w `docs/RUNBOOK.md`.
-3. Dostosuj `BACKUP_SUCCESS_REGEX` do realnych logów `ventiplan-prod_db-backup`.
+3. Sprawdź backup VentiPlan: domyślne wartości repo to
+   `BACKUP_SERVICE=ventiplan-api_db-backup` i
+   `BACKUP_SUCCESS_REGEX=zakończono pomyślnie` (linia z
+   `[db-backup HH:MM:SS] zakończono pomyślnie (...)` w logach usługi
+   `ventiplan-api_db-backup`). Upewnij się, że `GET /backup.json` w health-ping
+   zwraca `state: ok`, a log kopii kończy się zielono. `PING_IGNORED_CHECKS`
+   pozostaje bez zmian (`backup,restore_test`); po jednym zielonym przebiegu
+   usuń z niego `backup` w env stacka 149 (zostaw `restore_test` do pierwszego
+   drillu odtworzenia), żeby ping `all_ok` do healthchecks.io uwzględniał
+   świeżość kopii. Zmiany w repo i tak trzeba potwierdzić w env stacka 149:
+   `CRITICAL_STACKS=ventiplan-web,ventiplan-api,ventiplan-parser,jpolski_na6_pl_prod,star-sign,bugsink,portainer-edge-gateway`,
+   `BACKUP_SERVICE=ventiplan-api_db-backup`,
+   `BACKUP_SUCCESS_REGEX=zakończono pomyślnie`.
 
 ## 8. Typowe problemy
 

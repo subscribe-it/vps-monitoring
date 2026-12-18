@@ -45,7 +45,8 @@ na ten klucz.
 
 1. W Portainerze dodaj sekrety do endpointu `primary` i sprawdź, że ich nazwy
    odpowiadają `env.portainer.example`.
-2. Ustaw niesekretne zmienne R2 oraz `BACKUP_SERVICE=monitoring_duplicati`.
+2. Ustaw niesekretne zmienne R2 oraz `BACKUP_SERVICE=ventiplan-api_db-backup`
+   (domyślna wartość w repozytorium; `BACKUP_SUCCESS_REGEX=zakończono pomyślnie`).
 3. Wykonaj redeploy tylko stacka `monitoring` z repozytorium Git.
 4. Sprawdź zadanie:
 

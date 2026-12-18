@@ -26,8 +26,13 @@ validate-compose:
 	@$(DUMMY_ENV) docker stack config -c docker-compose.yml | grep -qE '^\s+ports:' && { echo "✗ stack publikuje porty!"; exit 1; } || echo "✓ zero publikowanych portów"
 
 validate-prometheus:
-	@docker run --rm -v "$(PWD)/config/prometheus:/p:ro" --entrypoint /bin/sh \
-	  prom/prometheus:v3.14.0 -c '/bin/promtool check config /p/prometheus.yml && /bin/promtool check rules /p/alerts/*.yml' > /dev/null && echo "✓ prometheus: config + reguły"
+	@tmp=$$(mktemp) && trap 'rm -f "$$tmp"' EXIT && chmod 644 "$$tmp" && \
+	  printf '%s' 'dummy-validation-token' > "$$tmp" && \
+	  docker run --rm \
+	    -v "$(PWD)/config/prometheus:/p:ro" \
+	    -v "$$tmp:/run/secrets/ventiplan_metrics_token:ro" \
+	    --entrypoint /bin/sh \
+	    prom/prometheus:v3.14.0 -c '/bin/promtool check config /p/prometheus.yml && /bin/promtool check rules /p/alerts/*.yml' > /dev/null && echo "✓ prometheus: config + reguły"
 
 validate-promtool:
 	@docker run --rm -v "$(PWD)/config/prometheus:/p:ro" --entrypoint /bin/sh \

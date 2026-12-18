@@ -97,6 +97,24 @@ scrape_configs:
     static_configs:
       - targets: ['portainer-edge-gateway_traefik:8082']
 
+  # --- VentiPlan API (metryki aplikacji) ------------------------------------
+  # Endpoint GET /api/operations/metrics jest chroniony tokenem Bearer z pliku
+  # zewnętrznego sekretu Swarma `ventiplan_metrics_token` (montowany do
+  # Prometheusa w docker-compose.yml). Prometheus i API są w sieci
+  # `traefik-public`, więc cel to zadanie usługi Swarm pod portem API (3100).
+  # Metryki: ventiplan_http_responses_total, ventiplan_queue_jobs,
+  # ventiplan_queue_oldest_age_seconds, ventiplan_worker_alive/ready.
+  - job_name: 'ventiplan-api'
+    metrics_path: /api/operations/metrics
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/ventiplan_metrics_token
+    static_configs:
+      - targets: ['tasks.ventiplan-api_ventiplan-api:3100']
+        labels:
+          stack: 'ventiplan-api'
+          service: 'ventiplan-api'
+
   # --- host ---------------------------------------------------------------
   - job_name: 'node-exporter'
     static_configs:

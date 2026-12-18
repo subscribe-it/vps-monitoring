@@ -29,7 +29,7 @@ import yaml
 LOKI = os.environ.get("LOKI_URL", "http://127.0.0.1:3100").rstrip("/")
 REGUŁY = os.path.join(os.path.dirname(__file__), "..", "..", "config", "loki", "rules")
 
-PG = {"stack": "ventiplan-prod", "service": "postgres"}
+PG = {"stack": "ventiplan-api", "service": "ventiplan-api_postgres"}
 EDGE = {"stack": "portainer-edge-gateway", "service": "traefik"}
 SSH = {"job": "journald", "unit": "ssh.service"}
 # Bany fail2bana są w PLIKU (job `fail2ban` w promtailu), nie w journald:
@@ -38,6 +38,7 @@ F2B = {"job": "fail2ban", "host": "ovh-vps-1"}
 COCKPIT = {"job": "journald", "unit": "cockpit-ws"}
 KERNEL = {"job": "journald", "transport": "kernel"}
 TRAEFIK = {"job": "traefik"}
+VENTIPLAN_API = {"stack": "ventiplan-api", "service": "ventiplan-api_ventiplan-api"}
 
 # (alert, opis gałęzi, strumień, linia logu). Jedna linia = jedna gałąź:
 # dobrana tak, żeby pasowała WYŁĄCZNIE do sprawdzanej gałęzi.
@@ -159,6 +160,16 @@ BEZ_REGEXU = [
     ("Traefik5xxCountHigh", "DownstreamStatus >= 500", TRAEFIK,
      json.dumps({"RequestHost": "app.ventiplan.pl", "DownstreamStatus": 503}),
      "| json | DownstreamStatus >= 500"),
+    ("VentiPlanApiErrorRate", "status >= 500", VENTIPLAN_API,
+     json.dumps({"v": 1, "ts": "2026-12-18T11:00:00.000Z", "level": "error", "event": "http.error",
+                 "reqId": "test-req", "method": "GET", "path": "/api/x", "route": "/api/x",
+                 "status": 503, "durationMs": 12, "slow": False}),
+     '| json | __error__="" | status >= 500'),
+    ("VentiPlanApiSlowRequests", "durationMs >= 0", VENTIPLAN_API,
+     json.dumps({"v": 1, "ts": "2026-12-18T11:00:00.000Z", "level": "warn", "event": "http.slow",
+                 "reqId": "test-req", "method": "GET", "path": "/api/x", "route": "/api/x",
+                 "status": 200, "durationMs": 2500, "slow": True}),
+     '| json | __error__="" | durationMs >= 0'),
 ]
 
 

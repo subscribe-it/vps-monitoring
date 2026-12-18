@@ -1,0 +1,119 @@
+rule_files:
+  - ../alerts/ventiplan.yml
+evaluation_interval: 1m
+
+tests:
+  - name: worker niegotowy przez 10 minut -> krytyczny alert
+    interval: 1m
+    input_series:
+      - series: 'ventiplan_worker_ready{worker="documents"}'
+        values: '1 1 0+0x25'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: VentiPlanWorkerNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              worker: documents
+            exp_annotations:
+              summary: 'Worker VentiPlan nie jest gotowy: documents'
+              description: 'Worker documents nie raportuje gotowości od ponad 10 minut. Sprawdź kolejkę zadań i logi workera — heartbeat może być stary albo ostatni sukces przekroczył TTL.'
+              runbook: '#unhealthy'
+
+  - name: krótka przerwa workera NIE generuje alertu
+    interval: 1m
+    input_series:
+      - series: 'ventiplan_worker_ready{worker="mentoring"}'
+        values: '0x4 1+0x25'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: VentiPlanWorkerNotReady
+        exp_alerts: []
+
+  - name: najstarsze zadanie pending > 15 min -> warning o backlogu
+    interval: 1m
+    input_series:
+      - series: 'ventiplan_queue_oldest_age_seconds{queue="documents",status="pending"}'
+        values: '1000+0x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: VentiPlanQueueBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              queue: documents
+              status: pending
+            exp_annotations:
+              summary: 'Kolejka VentiPlan rośnie: documents'
+              description: 'Najstarsze oczekujące zadanie w kolejce documents czeka już 1000 s (> 15 min). Sprawdź, czy worker dokumentów/mentoringu działa i czy nie ma martwych zadań.'
+              runbook: '#appslow'
+
+  - name: kolejka poniżej progu i zadania dead NIE generują alertu
+    interval: 1m
+    input_series:
+      - series: 'ventiplan_queue_oldest_age_seconds{queue="documents",status="pending"}'
+        values: '900+0x20'
+      - series: 'ventiplan_queue_oldest_age_seconds{queue="mail",status="dead"}'
+        values: '5000+0x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: VentiPlanQueueBacklog
+        exp_alerts: []
+
+  - name: odsetek 5xx > 5% przez 10 minut -> krytyczny alert
+    interval: 1m
+    input_series:
+      - series: 'ventiplan_http_responses_total{status_class="5xx"}'
+        values: '0+1x30'
+      - series: 'traefik_service_requests_total{service="vp-split-api@swarm",code="200"}'
+        values: '0+10x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: VentiPlanApi5xxRateHigh
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: 'Wysoki odsetek błędów 5xx API VentiPlan'
+              description: 'Ponad 5% odpowiedzi API VentiPlan to 5xx przez 10 minut (obecnie 0.10). Sprawdź logi API, bazę Postgres i kolejki workerów.'
+              runbook: '#http5xx'
+
+  - name: odsetek 5xx poniżej 5% NIE generuje alertu
+    interval: 1m
+    input_series:
+      - series: 'ventiplan_http_responses_total{status_class="5xx"}'
+        values: '0+1x30'
+      - series: 'traefik_service_requests_total{service="vp-split-api@swarm",code="200"}'
+        values: '0+30x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: VentiPlanApi5xxRateHigh
+        exp_alerts: []
+
+  - name: brak dostępnego celu metryk API > 5 min -> krytyczny alert
+    interval: 1m
+    input_series:
+      - series: 'up{job="ventiplan-api",instance="tasks.ventiplan-api_ventiplan-api:3100"}'
+        values: '1 1 0+0x25'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: VentiPlanApiTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: ventiplan-api
+              instance: tasks.ventiplan-api_ventiplan-api:3100
+            exp_annotations:
+              summary: 'Cel zbierania metryk VentiPlan API nie odpowiada'
+              description: 'Prometheus nie może zebrać metryk z tasks.ventiplan-api_ventiplan-api:3100 od ponad 5 minut. Sprawdź usługę ventiplan-api_ventiplan-api, token metryk i dostęp do sieci traefik-public.'
+              runbook: '#appdown'
+
+  - name: cel metryk API działa -> brak alertu
+    interval: 1m
+    input_series:
+      - series: 'up{job="ventiplan-api",instance="tasks.ventiplan-api_ventiplan-api:3100"}'
+        values: '1+0x25'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: VentiPlanApiTargetDown
+        exp_alerts: []
