@@ -84,7 +84,13 @@ jobs:
 
       - name: promtool check config
         run: |
-          docker run --rm -v "$PWD/config/prometheus:/p:ro" --entrypoint /bin/promtool \
+          token="$(mktemp)"
+          trap 'rm -f "$token"' EXIT
+          chmod 644 "$token"
+          printf '%s' 'dummy-validation-token' > "$token"
+          docker run --rm -v "$PWD/config/prometheus:/p:ro" \
+            -v "$token:/run/secrets/ventiplan_metrics_token:ro" \
+            --entrypoint /bin/promtool \
             prom/prometheus:v3.14.0 check config /p/prometheus.yml
 
       - name: promtool check rules

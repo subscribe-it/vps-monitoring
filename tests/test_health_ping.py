@@ -33,7 +33,8 @@ def load_module(name, relative_path):
 
 health = load_module("svc_health_ping", "services/health-ping/main.py")
 
-BACKUP_SERVICE = "ventiplan-prod_db-backup"
+BACKUP_SERVICE = "ventiplan-api_db-backup"
+BACKUP_SUCCESS_REGEX = "zakończono pomyślnie"
 
 
 # --------------------------------------------------------------------------
@@ -69,7 +70,9 @@ class FakeDocker:
         return self._containers
 
     def container_logs(self, container_id, tail=2000):
-        self.calls.append("/containers/%s/logs?stdout=1&stderr=1&tail=%d" % (container_id, tail))
+        self.calls.append(
+            "/containers/%s/logs?stdout=1&stderr=1&timestamps=1&tail=%d" % (container_id, tail)
+        )
         if self._error:
             raise health.DockerError(self._error)
         return self._logs
@@ -210,6 +213,20 @@ class DockerLogStreamTests(unittest.TestCase):
         text = health.parse_docker_log_stream(client.container_logs("abc", tail=5))
         self.assertIn("backup complete", text)
 
+    def test_logs_request_uses_docker_timestamps(self):
+        seen = []
+
+        def fetcher(path):
+            seen.append(path)
+            return b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+
+        client = health.DockerClient(fetcher=fetcher)
+        client.container_logs("abc", tail=5)
+        self.assertEqual(
+            seen,
+            ["/containers/abc/logs?stdout=1&stderr=1&timestamps=1&tail=5"],
+        )
+
     def test_logs_path_is_get_only(self):
         source = (ROOT / "services" / "health-ping" / "main.py").read_text(encoding="utf-8")
         self.assertIn('"GET %s HTTP/1.1', source)
@@ -242,6 +259,45 @@ class BackupExtractionTests(unittest.TestCase):
         info = health.extract_backup_info(text, r"ZROBIONE")
         self.assertIsNotNone(info.last_success_at)
         self.assertEqual(info.size_bytes, 1000 ** 3)
+
+    def test_default_regex_matches_api_backup_success_line(self):
+        logs = (
+            "2026-12-18T03:15:00.123456789Z [db-backup 03:15:04] ERROR: pg_dump nie powiódł się\n"
+            "2026-12-18T03:16:12.987654321Z [db-backup 03:16:12] zakończono pomyślnie (42 wpisów TOC, retencja 30d)\n"
+        )
+        info = health.extract_backup_info(logs, BACKUP_SUCCESS_REGEX)
+        self.assertEqual(
+            info.last_success_at,
+            datetime(2026, 12, 18, 3, 16, 12, 987654, tzinfo=timezone.utc),
+        )
+        self.assertEqual(info.timestamp_source, "line")
+        self.assertEqual(
+            info.matched_line,
+            "[db-backup 03:16:12] zakończono pomyślnie (42 wpisów TOC, retencja 30d)",
+        )
+        failure_logs = logs.splitlines()[0] + "\n"
+        self.assertIsNone(
+            health.extract_backup_info(failure_logs, BACKUP_SUCCESS_REGEX).last_success_at
+        )
+
+    def test_backup_check_with_realistic_timestamped_log(self):
+        moment = now_minus(hours=3)
+        prefix = moment.strftime("%Y-%m-%dT%H:%M:%S.123456789Z")
+        logs = frame(
+            "%s [db-backup 03:16:12] zakończono pomyślnie (42 wpisów TOC, retencja 30d)\n"
+            % prefix
+        )
+        service = build_service(
+            env={
+                "BACKUP_SERVICE": BACKUP_SERVICE,
+                "BACKUP_SUCCESS_REGEX": BACKUP_SUCCESS_REGEX,
+            },
+            docker=FakeDocker(logs=logs),
+        )
+        outcome, info = service.check_backup()
+        self.assertTrue(outcome.ok, outcome.detail)
+        self.assertEqual(info.timestamp_source, "line")
+        self.assertIsNotNone(info.last_success_at)
 
     def test_invalid_regex_raises_value_error(self):
         with self.assertRaises(ValueError):

@@ -40,9 +40,10 @@ Metryki: `monitoring_all_ok`, `monitoring_check_ok{check}`,
 
 1. `GET /containers/json?all=1` → kontener, którego
    `com.docker.swarm.service.name` == `BACKUP_SERVICE` (domyślnie
-   `ventiplan-prod_db-backup`),
-2. `GET /containers/<id>/logs?stdout=1&stderr=1&tail=2000` — Docker zwraca strumień
-   z 8-bajtowymi nagłówkami ramek, które są odfiltrowywane,
+   `ventiplan-api_db-backup`),
+2. `GET /containers/<id>/logs?stdout=1&stderr=1&timestamps=1&tail=2000` — Docker
+   zwraca strumień z 8-bajtowymi nagłówkami ramek, które są odfiltrowywane, a każda
+   linia ma prefiks czasu RFC3339 (używany, gdy sama treść nie zawiera pełnej daty),
 3. z logów wyciągany jest znacznik ostatniego **sukcesu**:
    - jeśli `BACKUP_SUCCESS_REGEX` jest ustawiony — używane jest to wyrażenie,
    - inaczej szukane są typowe znaczniki (`backup ok`, `backup complete`,
@@ -79,7 +80,7 @@ Brak pliku → `monitoring_restore_test_age_days 0` i check `restore_test` = 0
 | `PROMETHEUS_URL` | `http://prometheus:9090` | źródło danych o dysku i i-węzłach |
 | `DISCOVERY_URL` | `http://discovery:8080` | źródło metryk i `/status/api.json` |
 | `ALERTMANAGER_URL` | `http://alertmanager:9093` | źródło `/-/healthy` |
-| `BACKUP_SERVICE` | `ventiplan-prod_db-backup` | nazwa usługi backupu w Swarmie |
+| `BACKUP_SERVICE` | `ventiplan-api_db-backup` | nazwa usługi backupu w Swarmie |
 | `BACKUP_SUCCESS_REGEX` | puste | własne wyrażenie sukcesu backupu |
 | `BACKUP_MAX_AGE_HOURS` | `26` | maksymalny wiek backupu |
 | `BACKUP_MIN_SIZE_MB` | `0` | minimalny rozmiar backupu (0 = nie sprawdzaj) |

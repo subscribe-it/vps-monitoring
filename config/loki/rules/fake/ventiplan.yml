@@ -1,0 +1,37 @@
+groups:
+  - name: ventiplan-api-logs
+    interval: 30s
+    rules:
+
+      # API pisze strukturalne JSON-y żądań (`request-log.interceptor.ts`):
+      # level, event, status, durationMs, slow, route. Błąd 5xx liczymy po
+      # polu `status`, bo 4xx to zwykle odpowiedź aplikacji, a nie awaria.
+      - alert: VentiPlanApiErrorRate
+        expr: |
+          sum by (service) (
+            count_over_time({stack="ventiplan-api", service="ventiplan-api_ventiplan-api"}
+              | json | __error__="" | status >= 500 [10m])
+          ) > 5
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "API VentiPlan zwraca błędy 5xx"
+          description: "{{ $value | printf \"%.0f\" }} odpowiedzi z kodem >= 500 w logach API w 10 minut. Sprawdź logi błędów i bazę Postgres (runbook #http5xx)."
+          runbook: "#http5xx"
+
+      # p95 czasu żądań > 2 s wyliczone z pola `durationMs` (ms) za pomocą
+      # `unwrap`. `durationMs >= 0` odsiewa linie bez tego pola i błędy parsera.
+      - alert: VentiPlanApiSlowRequests
+        expr: |
+          quantile_over_time(0.95,
+            {stack="ventiplan-api", service="ventiplan-api_ventiplan-api"}
+            | json | __error__="" | durationMs >= 0 | unwrap durationMs [5m]
+          ) > 2000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Wolne żądania API VentiPlan (p95 > 2 s)"
+          description: "95. percentyl czasu odpowiedzi API VentiPlan przekroczył 2 s w ciągu ostatnich 5 minut. Sprawdź wolne endpointy i obciążenie bazy (runbook #appslow)."
+          runbook: "#appslow"

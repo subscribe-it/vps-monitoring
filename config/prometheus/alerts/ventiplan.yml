@@ -1,0 +1,62 @@
+groups:
+  - name: ventiplan
+    interval: 30s
+    rules:
+
+      # Worker raportuje heartbeat i gotowość w `/api/operations/metrics`
+      # (`ventiplan_worker_ready`). 0 przez 10 minut oznacza zawieszony worker
+      # (proces żyje, ale nie przetwarza zadań) — healthcheck `kill -0 1` tego
+      # nie złapie.
+      - alert: VentiPlanWorkerNotReady
+        expr: ventiplan_worker_ready == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Worker VentiPlan nie jest gotowy: {{ $labels.worker }}"
+          description: "Worker {{ $labels.worker }} nie raportuje gotowości od ponad 10 minut. Sprawdź kolejkę zadań i logi workera — heartbeat może być stary albo ostatni sukces przekroczył TTL."
+          runbook: "#unhealthy"
+
+      # Najstarsze zadanie czekające w kolejce dłużej niż 15 minut. Alert
+      # celowo patrzy tylko na `pending` — `dead`/`review_required` to osobny
+      # stan i ich wiek rósłby bez końca, alarmując fałszywie.
+      - alert: VentiPlanQueueBacklog
+        expr: ventiplan_queue_oldest_age_seconds{status="pending"} > 15 * 60
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kolejka VentiPlan rośnie: {{ $labels.queue }}"
+          description: "Najstarsze oczekujące zadanie w kolejce {{ $labels.queue }} czeka już {{ $value | printf \"%.0f\" }} s (> 15 min). Sprawdź, czy worker dokumentów/mentoringu działa i czy nie ma martwych zadań."
+          runbook: "#appslow"
+
+      # Odsetek odpowiedzi 5xx z metryk aplikacji (`ventiplan_http_responses_total`).
+      # API eksponuje tylko `status_class="5xx"` i `status_class="429"`, więc
+      # mianownikiem jest ruch API z metryk Traefika (usługa `vp-split-api`).
+      # Próg 5% utrzymujący się 10 minut oznacza realną awarię, nie pojedynczy blip.
+      - alert: VentiPlanApi5xxRateHigh
+        expr: |
+          sum(rate(ventiplan_http_responses_total{status_class="5xx"}[10m]))
+          /
+          sum(rate(traefik_service_requests_total{service=~"vp-split-api(@swarm)?"}[10m]))
+          > 0.05
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Wysoki odsetek błędów 5xx API VentiPlan"
+          description: "Ponad 5% odpowiedzi API VentiPlan to 5xx przez 10 minut (obecnie {{ $value | printf \"%.2f\" }}). Sprawdź logi API, bazę Postgres i kolejki workerów."
+          runbook: "#http5xx"
+
+      # Scrape endpointu metryk API przestał działać — alert dubluje ogólny
+      # `ScrapeTargetDown`, ale z krytycznym poziomem, bo VentiPlan ma budzić
+      # telefon, a nie tylko e-mail.
+      - alert: VentiPlanApiTargetDown
+        expr: up{job="ventiplan-api"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Cel zbierania metryk VentiPlan API nie odpowiada"
+          description: "Prometheus nie może zebrać metryk z {{ $labels.instance }} od ponad 5 minut. Sprawdź usługę ventiplan-api_ventiplan-api, token metryk i dostęp do sieci traefik-public."
+          runbook: "#appdown"

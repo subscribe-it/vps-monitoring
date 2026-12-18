@@ -35,13 +35,15 @@ AM = os.environ.get("ALERTMANAGER_URL", "http://127.0.0.1:9093").rstrip("/")
 
 # (alert, strumień, treść linii) — treści są wzięte z REALNYCH formatów logów
 PRZYPADKI = [
-    ("PgPageVerificationFailed", {"stack": "ventiplan-prod", "service": "ventiplan-prod_postgres"},
+    ("PgPageVerificationFailed", {"stack": "ventiplan-api", "service": "ventiplan-api_postgres"},
      "2026-09-21 01:13:07 UTC [123] LOG:  page verification failed, calculated checksum 1 but expected 2"),
-    ("PgPanic", {"stack": "ventiplan-prod", "service": "ventiplan-prod_postgres"},
+    ("PgPanic", {"stack": "ventiplan-api", "service": "ventiplan-api_postgres"},
      "2026-09-21 01:13:07 UTC [123] PANIC:  database system was interrupted; last known up at 2026-09-21 01:00:00 UTC"),
-    ("PgStorageProblem", {"stack": "ventiplan-prod", "service": "ventiplan-prod_postgres"},
+    ("PgPanic", {"stack": "ventiplan-parser", "service": "ventiplan-parser_parser-postgres"},
+     "2026-09-21 01:13:07 UTC [123] PANIC:  database system was interrupted; last known up at 2026-09-21 01:00:00 UTC"),
+    ("PgStorageProblem", {"stack": "ventiplan-api", "service": "ventiplan-api_postgres"},
      "2026-09-21 01:13:07 UTC [123] ERROR:  could not extend file: No space left on device"),
-    ("PgConnectionRefused", {"stack": "ventiplan-prod", "service": "ventiplan-prod_postgres"},
+    ("PgConnectionRefused", {"stack": "ventiplan-api", "service": "ventiplan-api_postgres"},
      "2026-09-21 01:13:07 UTC [123] FATAL:  sorry, too many clients already"),
     ("AcmeCertificateRenewalFailed", {"stack": "portainer-edge-gateway", "service": "portainer-edge-gateway_traefik"},
      'level=error msg="Unable to obtain ACME certificate for domains \\"x.pl\\": error: acme: error: 429 rateLimited"'),
@@ -63,6 +65,18 @@ PRZYPADKI = [
      "Out of memory: Killed process 1234 (node) total-vm:1000000kB"),
     ("Traefik5xxRateHigh", {"job": "traefik", "RequestHost": "app.ventiplan.pl"},
      json.dumps({"RequestHost": "app.ventiplan.pl", "DownstreamStatus": 500}), 120),
+    # API pisze JSON po jednej linii (request-log.interceptor.ts): pola m.in.
+    # level, event, status, durationMs, slow.
+    ("VentiPlanApiErrorRate", {"stack": "ventiplan-api", "service": "ventiplan-api_ventiplan-api",
+                               "przypadek": "api-error"},
+     json.dumps({"v": 1, "ts": "2026-12-18T11:00:00.000Z", "level": "error", "event": "http.error",
+                 "reqId": "test-req", "method": "GET", "path": "/api/x", "route": "/api/x",
+                 "status": 503, "durationMs": 12, "slow": False}), 6),
+    ("VentiPlanApiSlowRequests", {"stack": "ventiplan-api", "service": "ventiplan-api_ventiplan-api",
+                                  "przypadek": "api-slow"},
+     json.dumps({"v": 1, "ts": "2026-12-18T11:00:00.000Z", "level": "warn", "event": "http.slow",
+                 "reqId": "test-req", "method": "GET", "path": "/api/x", "route": "/api/x",
+                 "status": 200, "durationMs": 2500, "slow": True}), 5),
 ]
 
 
